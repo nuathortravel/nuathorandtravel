@@ -2,7 +2,7 @@
  * Hanya aset aplikasi yang disimpan. Permintaan ke server (Apps Script) dan situs lain tidak pernah di-cache.
  */
 'use strict';
-var VERSI = '62c6299f0dcf';
+var VERSI = 'e00c50a37fcd';
 var NAMA = 'nua-aset-' + VERSI;
 var ASET = [
   "./",

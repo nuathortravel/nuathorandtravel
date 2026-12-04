@@ -19,7 +19,7 @@
       F.pilih({ nama: 'bayar', aria: 'Status pembayaran', nilai: par.bayar, opsi: opsi('Semua bayar', L.STATUS_BAYAR) }) +
       F.pilih({ nama: 'layanan', aria: 'Layanan', nilai: par.layanan, opsi: opsi('Semua layanan', Object.keys(L.LAYANAN).map(function (k) { return [k, L.LAYANAN[k]]; })) }) +
       F.pilih({ nama: 'urutan', aria: 'Urutan', nilai: urutan, opsi: [['diubah:turun', 'Terakhir diubah'], ['dibuat:turun', 'Terbaru dibuat'], ['berangkat:naik', 'Berangkat terdekat'], ['berangkat:turun', 'Berangkat terjauh'], ['nama:naik', 'Nama A–Z'], ['nilai:turun', 'Nilai terbesar']] }) +
-      '</form><div id="hasil" aria-live="polite"></div>';
+      '</form><div id="hasil" aria-live="polite"></div>' + admin.zonaReset();
     var hasil = document.getElementById('hasil'), form = document.getElementById('saring'), nomor = 0;
     function muat() {
       var n = ++nomor;
@@ -103,7 +103,7 @@
   function baru() { return !ED.id; }
 
   function mulaiEditor(ctx, o) {
-    ED = { ctx: ctx, mode: o.mode || 'pesanan', id: o.id || null, paket: o.paket || null, isi: o.isi, namaTemplate: o.namaTemplate || '', dirty: false, kunci: N.acak(o.mode === 'template' ? 'tem' : 'psn'), tab: o.tab || 'pelanggan', master: N.api.intip('master.daftar', {}), buka: {}, kunciBayar: N.acak('byr'), formBayar: null, sibuk: false, akar: null };
+    ED = { ctx: ctx, mode: o.mode || 'pesanan', id: o.id || null, paket: o.paket || null, isi: o.isi, namaTemplate: o.namaTemplate || '', dirty: false, kunci: N.acak(o.mode === 'template' ? 'tem' : 'psn'), tab: o.tab || 'pelanggan', master: N.api.intip('master.daftar', {}), buka: {}, formBayar: null, sibuk: false, akar: null };
     if (ED.isi) rangka();
     N.api.ambil('master.daftar', {}).then(function (m) {
       if (!ED || ED.ctx !== ctx || !ctx.hidup()) return;
@@ -129,7 +129,7 @@
     ED.akar.addEventListener('change', diubah);
     ED.akar.addEventListener('toggle', function (ev) { var d = ev.target.getAttribute && ev.target.getAttribute('data-butir'); if (d) ED.buka[d] = ev.target.open; }, true);
     ED.akar.addEventListener('submit', function (ev) { ev.preventDefault(); if (ev.target.id === 'form-bayar') catatBayar(); });
-    status(); panel(); tandaiDirty(ED.dirty);
+    status(); if (ED.paket) cocokkanTunda(ED.paket); panel(); tandaiDirty(ED.dirty);
   }
   function tandaiDirty(v) {
     ED.dirty = v;
@@ -241,9 +241,12 @@
       if (c.dasar !== 'manual') keluaran('k' + i + 'mode', c.manual ? 'Diisi manual · <button type="button" class="tautan" data-act="ed-otomatis" data-jenis="komponen" data-i="' + i + '">hitung otomatis (' + N.angka(c.jumlah_otomatis) + ')</button>' : 'Otomatis: ' + E(c.uraian));
       keluaran('k' + i + 'periksa', c.perlu_periksa ? kotakPeriksa('komponen', i, 'Periksa ulang: jumlah diisi manual sebelum peserta atau durasi berubah.') : '');
     });
+    var kurangJadwal = {};
+    if (ED.mode !== 'template') L.periksaJadwal(isi).forEach(function (x) { kurangJadwal[x.i] = x.pesan; });
     (isi.jadwal || []).forEach(function (j, i) {
       var t = j.tanggal || (isi.tanggal_berangkat && Number(j.hari_ke) ? L.tambahHari(isi.tanggal_berangkat, Number(j.hari_ke) - 1) : '');
       keluaran('j' + i + 'tgl', 'Hari ' + E(j.hari_ke || '?') + (t ? ' · ' + E(L.formatTanggalHari(t)) : ''));
+      keluaran('j' + i + 'periksa', kurangJadwal[i] ? '<div class="periksa">' + I('awas') + '<span>Perbaiki sebelum penawaran atau persetujuan: ' + E(kurangJadwal[i]) + '.</span></div>' : '');
     });
     if (isi.detail) keluaran('utama', k.utama ? '<span>' + E(k.utama.uraian) + '</span><span>Modal <b>' + N.rp(k.utama.sub_modal) + '</b> · Jual <b>' + N.rp(k.utama.sub_jual) + '</b></span>' : '');
     keluaran('subtotal-hotel', N.rp(L.jumlahkan(k.hotel, function (x) { return x.sub_jual; })));
@@ -413,7 +416,7 @@
       return '<div class="kartu pad baris-jadwal"><div class="judul-baris"><strong data-out="j' + i + 'tgl"></strong><button type="button" class="btn-ikon" data-act="ed-hapus-butir" data-jenis="jadwal" data-i="' + i + '" aria-label="Hapus kegiatan">' + I('sampah') + '</button></div><div class="kisi-jadwal">' +
         F.angka({ nama: p + 'hari_ke', label: 'Hari ke-', nilai: j.hari_ke, wajib: true }) + F.jam({ nama: p + 'jam', label: 'Jam', nilai: j.jam }) + F.pilih({ nama: p + 'zona', label: 'Zona', nilai: j.zona || 'WIB', opsi: L.ZONA }) +
         F.teks({ nama: p + 'kota', label: 'Kota', nilai: j.kota, maks: 80, kelas: 'lebar-penuh' }) + F.teks({ nama: p + 'kegiatan', label: 'Kegiatan', nilai: j.kegiatan, wajib: true, maks: 300, kelas: 'lebar-penuh' }) +
-        F.tanggal({ nama: p + 'tanggal', label: 'Tanggal khusus (opsional)', nilai: j.tanggal, kelas: 'lebar-penuh' }) + '</div></div>';
+        F.tanggal({ nama: p + 'tanggal', label: 'Tanggal khusus (opsional)', nilai: j.tanggal, kelas: 'lebar-penuh' }) + '</div><div data-out="j' + i + 'periksa"></div></div>';
     }).join('');
     return galatGrup('jadwal') + '<p class="bantu">Urutan pada dokumen mengikuti hari dan jam. Zona waktu terisi otomatis dari kota.</p>' + (a.length ? '<div class="tumpuk">' + kartu + '</div>' : ui.kosong('kalender', 'Belum ada jadwal', 'Tambahkan kegiatan per hari.')) + tombolTambah('jadwal', 'Tambah kegiatan');
   }
@@ -563,7 +566,7 @@
     tandaiDirty(false);
     var j = document.querySelector('.atas-judul h1'), s = document.querySelector('.atas-judul p');
     if (j) j.textContent = judulEditor(); if (s) s.textContent = subEditor();
-    status(); panel();
+    status(); cocokkanTunda(p); panel();
   }
   N.aksi['ed-simpan'] = function () { simpan(); };
   document.addEventListener('keydown', function (ev) { if ((ev.ctrlKey || ev.metaKey) && (ev.key === 's' || ev.key === 'S') && ED && ED.ctx.hidup() && !ui.adaLapisan()) { ev.preventDefault(); simpan(); } });
@@ -629,12 +632,13 @@
   /* =================================================================== menu tindakan */
   function butuhBersih() { if (ED.dirty || baru()) { ui.toast('Simpan perubahan dulu.', 'info'); return false; } return true; }
   /** Jalankan aksi tulis yang mengembalikan paket pesanan. */
-  function aksiPesanan(aksi, muatan, tombol, pesanSukses, setelah) {
+  function aksiPesanan(aksi, muatan, tombol, pesanSukses, setelah, jejak) {
     var ini = ED;
     if (!ini || ini.sibuk) return Promise.resolve(null);
     var pulih = ui.sibuk(tombol, 'Memproses…'); kunciEditor(true);
     return N.api.tulis(aksi, muatan, { batas: aksi === 'dokumen.buat' ? 90000 : undefined }).then(function (p) {
       N.api.taruh('pesanan.ambil', { id: p.pesanan.id }, p);
+      if (jejak) jejak(p, null);
       pulih();
       if (ED !== ini || !ini.ctx.hidup()) { if (pesanSukses) ui.toast(pesanSukses, 'sukses'); return null; }
       kunciEditor(false);
@@ -644,11 +648,12 @@
       if (setelah) setelah(p, false);
       return p;
     }, function (e) {
+      if (jejak) jejak(null, e);
       pulih();
       if (ED !== ini || !ini.ctx.hidup()) { ui.galat(e); return null; }
       kunciEditor(false);
       if (e.code === 'KONFLIK') konflik(e);
-      else if (e.code !== 'KONFIRMASI') ui.galat(e);
+      else if (e.code !== 'KONFIRMASI' && e.code !== 'SUDAH_TERCATAT') ui.galat(e);
       throw e;
     });
   }
@@ -736,7 +741,7 @@
   }
   function tabDokumen() {
     if (ED.dirty || baru()) return perluSimpan('Dokumen dibuat dari data yang sudah tersimpan.');
-    var p = ED.paket, ps = p.pesanan, batal = ps.status_pesanan === 'Dibatalkan', alasan = L.syaratFinal(ED.isi), perluSetuju = !batal && ps.versi_disetujui !== ps.versi_aktif;
+    var p = ED.paket, ps = p.pesanan, batal = ps.status_pesanan === 'Dibatalkan', alasan = L.syaratFinal(ED.isi, { sudahDisetujui: ps.versi_disetujui === ps.versi_aktif }), perluSetuju = !batal && ps.versi_disetujui !== ps.versi_aktif;
     var h = '';
     if (!batal) {
       h += bagian('Buat dokumen', '<div class="aksi-dok"><div><strong>Rencana Perjalanan &amp; Penawaran</strong><p class="bantu">Untuk pelanggan. Tanpa harga modal.</p>' + (alasan.length ? '<ul class="daftar-awas">' + alasan.map(function (a) { return '<li class="awas">' + I('awas') + '<span>' + E(a) + '</span></li>'; }).join('') + '</ul>' : '') + '<button type="button" class="btn emas" data-act="ed-buat-dok" data-tipe="penawaran"' + (alasan.length ? ' disabled' : '') + '>' + I('berkas') + '<span>Buat penawaran</span></button></div>' +
@@ -782,20 +787,57 @@
 
   /* =================================================================== pembayaran */
   function simpanFormBayar() { var f = document.getElementById('form-bayar'); if (f && ED) ED.formBayar = ui.baca(f); }
+  function kosongkanFormBayar() { ED.formBayar = null; var x = document.getElementById('form-bayar'); if (x) x.removeAttribute('id'); }
+
+  /* ---------- pembayaran yang balasannya belum diterima ----------
+   * Kunci kirim disimpan di perangkat SEBELUM dikirim dan dipakai ulang sampai server memastikan hasilnya,
+   * sehingga muat ulang halaman atau koreksi nominal setelah koneksi putus tidak membuat pembayaran kedua. */
+  var TUNDA = 'nua.bayarTunda', UMUR_TUNDA = 30 * 86400000, tundaMemori = {};
+  /** Balasan server yang pasti berarti "permintaan ini tidak menulis apa pun". */
+  var PASTI_DITOLAK = { VALIDASI: 1, KONFIRMASI: 1, KONFLIK: 1, TIDAK_ADA: 1, AUTH_REQUIRED: 1, SERVER_BUSY: 1, BELUM_SETUP: 1 };
+  function daftarTunda() { var o = N.lokal.ambil(TUNDA); return o && typeof o === 'object' ? o : {}; }
+  function ambilTunda(id) { var t = daftarTunda()[id] || tundaMemori[id]; return t && t.kunci && t.muatan && Date.now() - t.waktu < UMUR_TUNDA ? t : null; }
+  function taruhTunda(id, t) {
+    var o = daftarTunda();
+    Object.keys(o).forEach(function (k) { if (!o[k] || Date.now() - o[k].waktu >= UMUR_TUNDA) delete o[k]; });
+    if (t) { o[id] = t; tundaMemori[id] = t; } else { delete o[id]; delete tundaMemori[id]; }
+    if (Object.keys(o).length) N.lokal.simpan(TUNDA, o); else N.lokal.hapus(TUNDA);
+  }
+  function namaBayar(b) { return (b.jenis === 'pengembalian' ? 'Pengembalian ' : 'Pembayaran ') + N.rp(b.nominal); }
+  /** Bila riwayat dari server memuat kunci yang ditunggu, percobaan tadi ternyata berhasil. */
+  function cocokkanTunda(p) {
+    var t = ambilTunda(p.pesanan.id); if (!t) return;
+    var ada = p.pembayaran.filter(function (b) { return b.kunci === t.kunci; })[0]; if (!ada) return;
+    taruhTunda(p.pesanan.id, null); kosongkanFormBayar();
+    ui.toast(namaBayar(ada) + ' yang tadi belum pasti ternyata sudah tersimpan (' + ada.nomor_nota + '). Tidak perlu dicatat lagi.', 'sukses');
+  }
+  function periksaTunda(diam) {
+    var ini = ED; if (!aktif() || !ED.id) return Promise.resolve(false);
+    return N.api.ambil('pesanan.ambil', { id: ini.id }, { segar: true }).then(function (p) {
+      if (ED !== ini || !aktif() || ini.sibuk || ini.dirty) return false;
+      terapkanPaket(p); return true;
+    }, function (e) { if (!diam && ED === ini) ui.galat(e); return false; });
+  }
+  function dialogSudahTercatat(pesan) {
+    ui.lapisan({ judul: 'Sudah tersimpan sebelumnya', kelas: 'sempit', tahanLatar: true,
+      html: '<p>' + E(pesan) + '</p><p>Periksa riwayat pembayaran. Bila yang baru memang pembayaran terpisah, isi lalu catat sekali lagi.</p>',
+      kaki: '<button type="button" class="btn emas" data-tutup>Mengerti</button>' });
+  }
   function tabPembayaran() {
     if (ED.dirty || baru()) return perluSimpan('Pembayaran dicatat terhadap data yang sudah tersimpan.');
-    var p = ED.paket, ps = p.pesanan, t = p.tagihan, batal = !!p.batal;
+    var p = ED.paket, ps = p.pesanan, t = p.tagihan, batal = !!p.batal, tunda = ambilTunda(ps.id);
     function brs(a, b, k) { return '<div class="' + (k || '') + '"><dt>' + a + '</dt><dd>' + b + '</dd></div>'; }
     var ringkas = '<dl class="rincian">' + (t.total_tagihan !== null ? brs('Total tagihan (V' + t.versi + ')', N.rp(t.total_tagihan)) : brs('Total tagihan', 'Belum ada versi disetujui')) + brs('Sudah diterima', N.rp(t.diterima)) + (t.dikembalikan ? brs('Dikembalikan', N.rp(t.dikembalikan)) : '') + brs('Bersih masuk', N.rp(t.bersih), 'tebal') +
       (batal ? brs('Dipotong (pembatalan)', N.rp(t.dipotong)) + brs('Pengembalian belum dicatat', N.rp(t.refund_tertunda), t.refund_tertunda ? 'tebal rugi' : '') : (t.total_tagihan !== null ? brs('Sisa tagihan', N.rp(t.sisa), 'tebal') + (t.lebih_bayar ? brs('Kelebihan bayar', N.rp(t.lebih_bayar), 'tebal rugi') : '') : '')) + '</dl>';
     var h = '';
     if (batal) h += '<div class="periksa bahaya">' + I('awas') + '<span>Dibatalkan ' + E(N.tgl(p.batal.tanggal)) + '. Dipotong ' + N.rp(p.batal.total_dipotong) + (p.batal.alasan_potongan ? ' — ' + E(p.batal.alasan_potongan) : '') + '.</span></div>';
+    if (tunda) h += '<div class="periksa" id="bayar-tunda">' + I('awas') + '<span>' + E(namaBayar(tunda.muatan) + ' tertanggal ' + N.tgl(tunda.muatan.tanggal) + ' belum dipastikan tersimpan karena balasan server tidak diterima. Periksa dulu. Bila belum ada di riwayat, tekan "Catat pembayaran" lagi; sistem tidak akan mencatatnya dua kali.') + '</span><span class="baris-tombol"><button type="button" class="btn garis kecil" data-act="ed-periksa-bayar">Periksa sekarang</button><button type="button" class="btn garis kecil" data-act="ed-lupakan-bayar">Tutup pengingat</button></span></div>';
     h += bagian('Ringkasan', '<p class="bp-status">' + N.lencana(ps.status_pembayaran) + '</p>' + ringkas);
     var jenis = null;
     if (batal) { if (t.refund_tertunda > 0) jenis = [['pengembalian', 'Pengembalian dana']]; }
     else if (t.total_tagihan !== null) { jenis = [['DP', 'DP (uang muka)'], ['cicilan', 'Cicilan'], ['pelunasan', 'Pelunasan']]; if (t.bersih > 0) jenis.push(['pengembalian', 'Pengembalian dana']); }
     if (jenis) {
-      var f = ED.formBayar || {}, bawaan = batal ? 'pengembalian' : (t.diterima ? 'cicilan' : 'DP');
+      var f = ED.formBayar || (tunda ? tunda.muatan : {}), bawaan = batal ? 'pengembalian' : (t.diterima ? 'cicilan' : 'DP');
       var pilihan = jenis.some(function (x) { return x[0] === f.jenis; }) ? f.jenis : bawaan;
       h += bagian('Catat pembayaran', '<form id="form-bayar" novalidate>' + kisiForm([
         F.pilih({ nama: 'jenis', label: 'Jenis', nilai: pilihan, opsi: jenis }),
@@ -819,24 +861,56 @@
     x.value = N.angka(ED.paket.batal ? t.refund_tertunda : t.sisa); x.dispatchEvent(new Event('input', { bubbles: true }));
     if (!ED.paket.batal) j.value = 'pelunasan';
   };
-  function catatBayar(konfirmasi) {
+  N.aksi['ed-periksa-bayar'] = function (el) {
+    if (!aktif() || ED.sibuk || !butuhBersih()) return;
+    var id = ED.id, pulih = ui.sibuk(el, 'Memeriksa…');
+    periksaTunda().then(function (bisa) { pulih(); if (bisa && ambilTunda(id)) ui.toast('Belum ada di riwayat server. Aman untuk menekan "Catat pembayaran" lagi.', 'info'); });
+  };
+  N.aksi['ed-lupakan-bayar'] = function (el) {
+    if (!aktif() || ED.sibuk || !butuhBersih()) return;
+    var id = ED.id, pulih = ui.sibuk(el, 'Memeriksa…');
+    // pengingat hanya dibuang setelah riwayat terbaru berhasil dibaca
+    periksaTunda().then(function (bisa) { pulih(); if (!bisa || !aktif() || ED.id !== id || !ambilTunda(id)) return; taruhTunda(id, null); kosongkanFormBayar(); panel(); });
+  };
+  function catatBayar(setuju) {
     if (!aktif() || ED.sibuk) return;
-    var f = document.getElementById('form-bayar'), v = ui.baca(f), p = ED.paket, ini = ED;
+    setuju = setuju || {};
+    var f = document.getElementById('form-bayar'), v = ui.baca(f), p = ED.paket, ini = ED, id = p.pesanan.id;
     ui.hapusGalat(f);
     var c = L.cekBayar(v, p.tagihan, { batal: !!p.batal });
     if (!c.sah) { var sisa = ui.tunjukGalat(f, c.galat); if (sisa.length) ui.toast(sisa[0], 'galat'); return; }
-    if (c.konfirmasi && !konfirmasi) { ui.konfirmasi({ judul: 'Melebihi sisa tagihan', pesan: c.konfirmasi, ya: 'Tetap catat' }).then(function (ya) { if (ya && ED === ini) catatBayar(true); }); return; }
-    // satu kunci per isi formulir: pengiriman ulang tidak membuat pembayaran ganda
-    var sidik = N.stabil(v); if (ED.sidikBayar && ED.sidikBayar !== sidik) ED.kunciBayar = N.acak('byr'); ED.sidikBayar = sidik;
-    var muatan = { id: p.pesanan.id, tanggal: v.tanggal, jenis: v.jenis, nominal: v.nominal, metode: v.metode, catatan: v.catatan, konfirmasiLebih: !!konfirmasi, kunci: ED.kunciBayar };
-    aksiPesanan('bayar.catat', muatan, document.getElementById('tombol-bayar'), 'Pembayaran tercatat.', function (h, sebelum) {
-      if (!sebelum) return;
-      ED.kunciBayar = N.acak('byr'); ED.sidikBayar = null; ED.formBayar = null;
-      var x = document.getElementById('form-bayar'); if (x) x.removeAttribute('id');
+    function tanyaLagi(judul, pesan, ya, tambahan) {
+      ui.konfirmasi({ judul: judul, pesan: pesan, ya: ya }).then(function (jawab) { if (jawab && ED === ini) catatBayar({ lebih: setuju.lebih || tambahan.lebih, kembar: setuju.kembar || tambahan.kembar }); });
+    }
+    if (c.konfirmasi && !setuju.lebih) { tanyaLagi('Melebihi sisa tagihan', c.konfirmasi, 'Tetap catat', { lebih: true }); return; }
+    var sebelumnya = ambilTunda(id), kunci = sebelumnya ? sebelumnya.kunci : N.acak('byr');
+    var isiBayar = { tanggal: v.tanggal, jenis: v.jenis, nominal: v.nominal, metode: v.metode, catatan: v.catatan };
+    var muatan = Object.assign({ id: id, konfirmasiLebih: !!setuju.lebih, konfirmasiKembar: !!setuju.kembar, kunci: kunci }, isiBayar);
+    taruhTunda(id, { kunci: kunci, muatan: isiBayar, waktu: Date.now() });
+    var pesanHasil = '', berbeda = '';
+    aksiPesanan('bayar.catat', muatan, document.getElementById('tombol-bayar'), '', function (h, sebelum) {
+      if (sebelum) { kosongkanFormBayar(); return; }
+      if (berbeda) dialogSudahTercatat(berbeda); else ui.toast(pesanHasil, 'sukses');
+    }, function (h, e) {
+      if (h) {
+        taruhTunda(id, null);
+        var ada = h.pembayaran.filter(function (b) { return b.id === h.id_pembayaran; })[0];
+        pesanHasil = h.ulang ? 'Pembayaran ini sudah tersimpan sebelumnya — tidak dicatat dua kali.' : 'Pembayaran tercatat.';
+        // server versi lama tidak membandingkan isi: tetap beri tahu bila yang tersimpan berbeda
+        if (h.ulang && ada && !L.bayarSama(ada, c.bayar)) berbeda = namaBayar(ada) + ' tertanggal ' + N.tgl(ada.tanggal) + ' ternyata sudah tersimpan (' + ada.nomor_nota + '). Isian yang baru saja dikirim TIDAK dicatat.';
+      } else if (e.code === 'SUDAH_TERCATAT') taruhTunda(id, null);
+      else if (PASTI_DITOLAK[e.code]) taruhTunda(id, sebelumnya);
     }).catch(function (e) {
-      if (ED !== ini) return;
-      if (e.code === 'KONFIRMASI') ui.konfirmasi({ judul: 'Melebihi sisa tagihan', pesan: e.message, ya: 'Tetap catat' }).then(function (ya) { if (ya && ED === ini) catatBayar(true); });
+      if (ED !== ini || !aktif()) return;
+      if (e.code === 'KONFIRMASI') {
+        var info = e.info || { lebih: true };
+        tanyaLagi(info.kembar ? 'Pembayaran serupa sudah ada' : 'Melebihi sisa tagihan', e.message, info.kembar ? 'Ya, catat lagi' : 'Tetap catat', { lebih: !!info.lebih, kembar: !!info.kembar });
+      } else if (e.code === 'SUDAH_TERCATAT') { kosongkanFormBayar(); dialogSudahTercatat(e.message); periksaTunda(true); }
       else if (e.fields) { var form = document.getElementById('form-bayar'); if (form) ui.tunjukGalat(form, e.fields); }
+      else if (!PASTI_DITOLAK[e.code]) {                      // hasil belum pasti: tampilkan pengingat, lalu coba cocokkan
+        panel();
+        setTimeout(function () { if (ED === ini && aktif() && !ini.sibuk && !ini.dirty && ambilTunda(id)) periksaTunda(true); }, 2500);
+      }
     });
   }
   N.aksi['ed-nota'] = function (el) {

@@ -172,7 +172,7 @@
         return r.data;
       }, function (e) {
         // jaringan putus: server mungkin sudah menulis; anggap cache basi
-        if (e.code === 'JARINGAN' || e.code === 'KONFLIK' || e.code === 'SERVER') batalkanSemua();
+        if (e.code === 'JARINGAN' || e.code === 'KONFLIK' || e.code === 'SERVER' || e.code === 'SUDAH_TERCATAT') batalkanSemua();
         throw e;
       });
     },

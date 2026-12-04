@@ -158,7 +158,7 @@
   File.prototype.setTrashed = function (v) { d_(this.id).sampah = v; return this; };
   File.prototype.moveTo = function (f) { d_(this.id).induk = f.id; return this; };
   File.prototype.setSharing = function (a, p) { d_(this.id).berbagi = a + ':' + p; return this; };
-  File.prototype.makeCopy = function (n, folder) { ujiGagal('makeCopy'); var f = salin(d_(this.id)); f.nama = n; f.induk = folder ? folder.id : f.induk; delete f.berbagi; return buatFile(f); };
+  File.prototype.makeCopy = function (n, folder) { ujiGagal('makeCopy'); var f = salin(d_(this.id)); f.nama = n; f.induk = folder ? folder.id : f.induk; delete f.berbagi; var baru = buatFile(f); if (S.sheets[this.id]) { S.sheets[baru.id] = salin(S.sheets[this.id]); S.sheets[baru.id].nama = n; } return baru; };
   File.prototype.getBlob = function () { var f = d_(this.id); if (f.pdf) return new Blob(Array.prototype.slice.call(renderPdf(f.pdf)), 'application/pdf', f.nama); if (f.doc) return new Blob([], 'application/vnd.google-apps.document', f.nama); return new Blob(dariB64(f.b64 || ''), f.jenis, f.nama); };
   File.prototype.getAs = function (mime) { ujiGagal('getAs'); var f = d_(this.id); if (!f.doc || mime !== 'application/pdf') throw new Error('Konversi tidak didukung'); var b = new Blob([], mime, f.nama + '.pdf'); b._pdf = salin(f.doc); return b; };
   function Folder(id) { this.id = id; }

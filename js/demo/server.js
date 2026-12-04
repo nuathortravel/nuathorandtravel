@@ -502,6 +502,7 @@ var NuaLogika = (function () {
         warn('KAPASITAS', 'awas', 'Kapasitas kendaraan ' + kursi + ' kursi kurang dari ' + peserta + ' peserta. Saran: tambah ' + tambah + ' unit "' + k0.nama + '" (menjadi ' + (k0.pengali + tambah) + ' unit).', { jenis: 'komponen', id: k0.id, saran: k0.pengali + tambah });
       }
     }
+    periksaJadwal(isi).forEach(function (x) { if (x.tanggal_salah) warn('JADWAL_TANGGAL', 'awas', teksBarisJadwal(x), { jenis: 'jadwal', i: x.i }); });
     if (tour && malam > malamHotel) warn('MALAM_KOSONG', 'info', (malam - malamHotel) + ' malam tanpa hotel (misalnya bermalam di kapal atau pesawat).');
 
     var baris = hotel.concat(komponen).concat(utama ? [utama] : []);
@@ -536,8 +537,40 @@ var NuaLogika = (function () {
     };
   }
 
-  /** Syarat sebelum penawaran resmi / persetujuan. Mengembalikan daftar alasan (kosong = boleh). */
-  function syaratFinal(isi) {
+  /**
+   * Baris jadwal tour yang belum layak untuk penawaran resmi: tiap baris wajib punya jam dan kota (zona selalu terisi),
+   * dan tanggal khusus harus berada dalam perjalanan serta paling jauh selisih 1 hari dari "Hari ke-"
+   * (kegiatan lewat tengah malam). Draf tetap boleh belum lengkap.
+   */
+  function periksaJadwal(isi) {
+    if ((isi.jenis_layanan || 'tour') !== 'tour') return [];
+    var berangkat = tanggalSah(isi.tanggal_berangkat) ? isi.tanggal_berangkat : '', hari = num(isi.hari);
+    var pulang = berangkat && hari > 0 ? tambahHari(berangkat, hari - 1) : '';
+    var hasil = [];
+    (isi.jadwal || []).forEach(function (j, i) {
+      var kurang = [], salah = '', ke = num(j.hari_ke);
+      if (!jamSah(j.jam)) kurang.push('jam');
+      if (!teks(j.kota, 80)) kurang.push('kota');
+      if (berangkat && tanggalSah(j.tanggal)) {
+        var semestinya = ke >= 1 ? tambahHari(berangkat, ke - 1) : '';
+        if (j.tanggal < berangkat || (pulang && j.tanggal > pulang)) salah = 'tanggal ' + formatTanggal(j.tanggal) + ' di luar perjalanan (' + formatTanggal(berangkat) + (pulang && pulang !== berangkat ? ' s.d. ' + formatTanggal(pulang) : '') + ')';
+        else if (semestinya && (j.tanggal < tambahHari(semestinya, -1) || j.tanggal > tambahHari(semestinya, 1))) salah = 'tanggal ' + formatTanggal(j.tanggal) + ' tidak cocok dengan Hari ke-' + ke + ' (' + formatTanggal(semestinya) + ')';
+      }
+      if (!kurang.length && !salah) return;
+      var pesan = [];
+      if (kurang.length) pesan.push(kurang.join(' dan ') + ' belum diisi');
+      if (salah) pesan.push(salah);
+      hasil.push({ i: i, hari_ke: ke, kegiatan: teks(j.kegiatan, 40), tanggal_salah: !!salah, pesan: pesan.join('; ') });
+    });
+    return hasil;
+  }
+  function teksBarisJadwal(x) { return 'Jadwal baris ' + (x.i + 1) + (x.kegiatan ? ' “' + x.kegiatan + '”' : '') + ': ' + x.pesan + '.'; }
+
+  /**
+   * Syarat sebelum penawaran resmi / persetujuan. Mengembalikan daftar alasan (kosong = boleh).
+   * opsi.sudahDisetujui: versi yang sudah disetujui sebelum aturan jadwal ada tetap bisa dibuatkan dokumennya.
+   */
+  function syaratFinal(isi, opsi) {
     var n = normalisasiIsi(isi), a = [];
     Object.keys(n.galat).forEach(function (k) { a.push(n.galat[k]); });
     if (a.length) return a;
@@ -546,6 +579,11 @@ var NuaLogika = (function () {
     if (k.harga_sepakat === null) a.push('Harga sepakat per ' + (k.jenis === 'tour' ? 'orang' : 'pesanan') + ' belum diisi (tab Harga).');
     if (k.sepakat_perlu_konfirmasi) a.push('Jumlah peserta berubah: konfirmasi ulang harga sepakat (tab Harga).');
     if (k.total_kotor <= 0) a.push('Belum ada komponen biaya dengan harga jual.');
+    if (!(opsi && opsi.sudahDisetujui)) {
+      var j = periksaJadwal(n.isi);
+      j.slice(0, 5).forEach(function (x) { a.push(teksBarisJadwal(x)); });
+      if (j.length > 5) a.push('Ada ' + (j.length - 5) + ' baris jadwal lain yang juga perlu diperbaiki (lihat tab Jadwal).');
+    }
     return a;
   }
 
@@ -620,6 +658,18 @@ var NuaLogika = (function () {
       else if (!galat.nominal && p.nominal > ringkas.sisa) konfirmasi = 'Nominal ' + rupiah(p.nominal) + ' melebihi sisa tagihan ' + rupiah(ringkas.sisa) + '. Kelebihan ' + rupiah(p.nominal - ringkas.sisa) + ' akan tercatat sebagai kelebihan bayar.';
     }
     return { bayar: p, galat: galat, sah: !Object.keys(galat).length, konfirmasi: konfirmasi };
+  }
+
+  /** Apakah dua catatan pembayaran berisi sama persis? Kunci kirim yang dipakai ulang hanya sah untuk isi yang sama. */
+  function bayarSama(a, b) {
+    return a.jenis === b.jenis && bulat(a.nominal) === bulat(b.nominal) && teks(a.tanggal, 10) === teks(b.tanggal, 10) &&
+      a.metode === b.metode && teks(a.catatan, 300) === teks(b.catatan, 300);
+  }
+
+  /** Pembayaran yang sudah ada dengan arah (masuk/keluar), nominal, dan tanggal yang sama — perlu ditanyakan dulu. */
+  function bayarSerupa(daftar, b) {
+    var balik = b.jenis === 'pengembalian';
+    return (daftar || []).filter(function (x) { return (x.jenis === 'pengembalian') === balik && bulat(x.nominal) === b.nominal && teks(x.tanggal, 10) === b.tanggal; })[0] || null;
   }
 
   /** Pembatalan: dikembalikan + dipotong = diterima. */
@@ -810,8 +860,8 @@ var NuaLogika = (function () {
   L.tanggalSah = tanggalSah; L.tambahHari = tambahHari; L.formatTanggal = formatTanggal; L.formatTanggalHari = formatTanggalHari; L.jamSah = jamSah;
   L.formatAngka = formatAngka; L.rupiah = rupiah; L.persen = persen; L.terbilang = terbilang; L.hargaUsulanPerOrang = hargaUsulanPerOrang;
   L.normalisasiWA = normalisasiWA; L.tautanWA = tautanWA; L.isiTemplat = isiTemplat; L.zonaKota = zonaKota;
-  L.normalisasiIsi = normalisasiIsi; L.hitung = hitung; L.syaratFinal = syaratFinal; L.sidikIsi = sidikIsi; L.putuskanVersi = putuskanVersi;
-  L.ringkasBayar = ringkasBayar; L.cekBayar = cekBayar; L.cekBatal = cekBatal; L.pilihanStatus = pilihanStatus; L.bisaBatal = bisaBatal;
+  L.normalisasiIsi = normalisasiIsi; L.hitung = hitung; L.syaratFinal = syaratFinal; L.periksaJadwal = periksaJadwal; L.sidikIsi = sidikIsi; L.putuskanVersi = putuskanVersi;
+  L.ringkasBayar = ringkasBayar; L.cekBayar = cekBayar; L.bayarSama = bayarSama; L.bayarSerupa = bayarSerupa; L.cekBatal = cekBatal; L.pilihanStatus = pilihanStatus; L.bisaBatal = bisaBatal;
   L.dataPelanggan = dataPelanggan; L.blokPenawaran = blokPenawaran; L.blokInternal = blokInternal; L.blokNota = blokNota; L.judulDokumen = judulDokumen;
   return L;
 })();
@@ -1175,6 +1225,8 @@ var DB = {
     return salinBaris_(r);
   },
   hapus: function (t, id) { var i = cariIndeks_(t, id); if (i < 0) return false; tandai_(t, i); muat_(t).rows[i] = { __kosong: true }; return true; },
+  /** Kosongkan semua baris data satu tab (judul kolom tetap). Ikut mekanisme tulis & pembatalan yang sama. */
+  kosongkan: function (t) { var d = muat_(t); d.rows.forEach(function (r, i) { if (!r.__kosong) { tandai_(t, i); d.rows[i] = { __kosong: true }; } }); },
   /** Ganti semua baris anak milik satu induk (dipakai tab salinan baca pesanan). */
   gantiAnak: function (t, kolomInduk, idInduk, baru) {
     var d = muat_(t), slot = [];
@@ -1282,6 +1334,8 @@ function registri_() {
     'pesanan.batalkan': { tulis: true, fn: pesananBatalkan_ },
     'pesanan.hapus': { tulis: true, fn: pesananHapus_ },
     'pesanan.jadikanTemplate': { tulis: true, fn: pesananJadiTemplate_ },
+    'pesanan.ringkasReset': { fn: resetRingkas_ },
+    'pesanan.resetSemua': { tulis: true, fn: resetPesanan_ },
 
     'bayar.catat': { tulis: true, fn: bayarCatat_ },
 
@@ -1469,7 +1523,7 @@ function paketPesanan_(r) {
       rev: r.rev, nomor_penawaran: r.nomor_penawaran, dibuat_pada: r.dibuat_pada, diubah_pada: r.diubah_pada
     },
     isi: r.isi, kalkulasi: NuaLogika.hitung(r.isi), versi: versi, tagihan: tagihan,
-    pembayaran: daftarBayar.map(function (b) { return { id: b.id, tanggal: b.tanggal, jenis: b.jenis, nominal: b.nominal, metode: b.metode, catatan: b.catatan, nomor_nota: b.nomor_nota, id_dokumen_nota: b.id_dokumen_nota, dibuat_pada: b.dibuat_pada }; }),
+    pembayaran: daftarBayar.map(function (b) { return { id: b.id, tanggal: b.tanggal, jenis: b.jenis, nominal: b.nominal, metode: b.metode, catatan: b.catatan, nomor_nota: b.nomor_nota, id_dokumen_nota: b.id_dokumen_nota, dibuat_pada: b.dibuat_pada, kunci: b.kunci_idem }; }),
     dokumen: dokumenPesanan_(r.id).filter(function (d) { return d.status !== 'gagal'; }).map(dokRingkas_).sort(function (a, b) { return a.dibuat_pada < b.dibuat_pada ? 1 : -1; }),
     batal: k.batal ? { tanggal: k.batal.tanggal, total_diterima: k.batal.total_diterima, total_dikembalikan: k.batal.total_dikembalikan, total_dipotong: k.batal.total_dipotong, alasan_potongan: k.batal.alasan_potongan } : null,
     pilihan_status: NuaLogika.pilihanStatus(r.status_pesanan).filter(function (s) { return s !== 'Berjalan' || r.versi_disetujui; }),
@@ -1690,10 +1744,11 @@ function pesananDaftar_(p) {
     if (p.status && r.status_pesanan !== p.status) return false;
     if (p.bayar && r.status_pembayaran !== p.bayar) return false;
     if (p.layanan && r.jenis_layanan !== p.layanan) return false;
-    var t = String(r[basis] || '').slice(0, 10);
+    var e = berlaku_(r), t = String(e[basis] || '').slice(0, 10);
     if (p.dari && (!t || t < p.dari)) return false;
     if (p.sampai && (!t || t > p.sampai)) return false;
-    return !q || (r.nama_pelanggan + ' ' + r.nomor_pesanan + ' ' + r.rute + ' ' + r.no_wa).toLowerCase().indexOf(q) >= 0;
+    // pencarian tetap menemukan nama atau rute yang baru diisi pada revisi
+    return !q || (e.nama_pelanggan + ' ' + r.nama_pelanggan + ' ' + r.nomor_pesanan + ' ' + e.rute + ' ' + r.rute + ' ' + r.no_wa).toLowerCase().indexOf(q) >= 0;
   }).map(ringkasPesanan_);
   var urut = { dibuat: 'dibuat_pada', berangkat: 'tanggal_berangkat', nama: 'nama_pelanggan', nilai: 'nilai', diubah: 'diubah_pada' }[p.urut] || 'diubah_pada';
   var arah = p.arah === 'naik' ? 1 : -1;
@@ -1702,16 +1757,98 @@ function pesananDaftar_(p) {
   return { rows: rows.slice((hal - 1) * per, hal * per), total: total, hal: hal, halaman: halMaks, per: per };
 }
 
-function ringkasPesanan_(r) {
-  var tagih = r.total_tagihan === null || !r.versi_disetujui ? null : r.total_tagihan;
+/**
+ * Selama revisi belum disetujui, daftar, dashboard, dan laporan tetap memakai nama, peserta, jadwal, dan rute
+ * versi yang DISETUJUI — isian draf tidak boleh memindahkan tagihan ke periode lain. Data tersimpan tidak diubah.
+ */
+function berlaku_(r) {
+  if (!r.versi_disetujui || r.versi_disetujui === r.versi_aktif) return r;
+  var v = DB.ambil('VersiPesanan', r.id + '_v' + r.versi_disetujui), s = v && v.snapshot;
+  if (!s) return r;
+  var o = {}; Object.keys(r).forEach(function (k) { o[k] = r[k]; });
+  ['nama_pelanggan', 'tanggal_berangkat', 'rute'].forEach(function (k) { o[k] = String(s[k] || ''); });
+  ['jumlah_peserta', 'hari', 'malam'].forEach(function (k) { o[k] = s[k] === '' || s[k] === undefined || s[k] === null ? null : Number(s[k]); });
+  o.isi = s;
+  return o;
+}
+
+/** Perbedaan isian revisi terhadap yang berlaku, untuk diberi keterangan di kartu pesanan. */
+function bedaRevisi_(r, e) {
+  if (e === r) return null;
+  var b = {}, ada = false;
+  ['nama_pelanggan', 'tanggal_berangkat', 'jumlah_peserta'].forEach(function (k) { if (String(r[k] || '') !== String(e[k] || '')) { b[k] = r[k]; ada = true; } });
+  return ada ? b : null;
+}
+
+function ringkasPesanan_(asli) {
+  var r = berlaku_(asli), tagih = r.total_tagihan === null || !r.versi_disetujui ? null : r.total_tagihan;
   return {
     id: r.id, nomor_pesanan: r.nomor_pesanan, jenis_layanan: r.jenis_layanan, nama_pelanggan: r.nama_pelanggan, jumlah_peserta: r.jumlah_peserta,
     tanggal_berangkat: r.tanggal_berangkat, hari: r.hari, malam: r.malam, rute: r.jenis_layanan === 'tour' ? r.rute : r.jenis_layanan === 'rental' ? ((r.isi.detail || {}).nama_armada + ' · ' + (r.isi.detail || {}).kota) : ((r.isi.detail || {}).nama_layanan || ''),
     status_pesanan: r.status_pesanan, status_pembayaran: r.status_pembayaran, versi_aktif: r.versi_aktif, versi_disetujui: r.versi_disetujui || null,
     nilai: tagih !== null ? tagih : (r.total_disepakati !== null ? r.total_disepakati : r.total_usulan), nilai_label: tagih !== null ? 'tagihan' : (r.total_disepakati !== null ? 'sepakat (draf)' : 'usulan'),
     sisa: tagih === null || r.status_pesanan === 'Dibatalkan' ? null : Math.max(0, tagih - (r.dibayar_bersih || 0)),
-    dibuat_pada: r.dibuat_pada, diubah_pada: r.diubah_pada
+    dibuat_pada: r.dibuat_pada, diubah_pada: r.diubah_pada, revisi: bedaRevisi_(asli, r)
   };
+}
+
+/* ====================== RESET DATA PESANAN ======================
+ * Menghapus pesanan beserta turunannya agar dashboard dan laporan kembali nol.
+ * Yang disentuh HANYA tab di TAB_DATA_PESANAN (dan, bila diminta, penghitung nomor).
+ * Pengaturan, foto, paket, armada, tarif, template, dokumentasi, sandi, dan log aktivitas tidak diubah.
+ * Sebelum ada yang dihapus, seluruh spreadsheet disalin ke folder khusus admin; bila salinan gagal, reset batal.
+ */
+var TAB_DATA_PESANAN = ['Pesanan', 'VersiPesanan', 'HotelPesanan', 'KomponenPesanan', 'JadwalPesanan', 'DetailLayanan', 'Pembayaran', 'PembatalanPesanan', 'RiwayatDokumen'];
+
+function penghitungNomor_() { return DB.cari('Sistem', function (r) { return String(r.kunci).indexOf('nomor_') === 0; }); }
+
+function resetRingkas_() {
+  var pesanan = DB.semua('Pesanan');
+  return {
+    pesanan: pesanan.length, pesanan_tersembunyi: pesanan.filter(function (r) { return r.dihapus; }).length,
+    pembayaran: DB.semua('Pembayaran').length, pembatalan: DB.semua('PembatalanPesanan').length,
+    dokumen: DB.cari('RiwayatDokumen', function (d) { return !!d.id_file; }).length,
+    ada_data: TAB_DATA_PESANAN.some(function (t) { return DB.semua(t).length > 0; }),
+    ada_nomor: penghitungNomor_().length > 0
+  };
+}
+
+function cadangkanData_(s) {
+  var nama = 'Cadangan sebelum reset pesanan ' + sekarang_().replace(/:/g, '.');
+  try {
+    var folder = DriveApp.getFolderById(s.folder_internal_id);
+    if (folder.isTrashed()) throw new Error('Folder admin berada di Sampah.');
+    SpreadsheetApp.flush();
+    DriveApp.getFileById(prop_('SPREADSHEET_ID')).makeCopy(nama, folder);
+  } catch (e) {
+    console.error('cadangan reset: ' + (e.stack || e.message));
+    throw galat_('CADANGAN', 'Cadangan gagal dibuat, jadi TIDAK ADA data yang dihapus. Periksa folder "Perhitungan Internal (Admin)" di Google Drive lalu coba lagi.');
+  }
+  return nama;
+}
+
+function resetPesanan_(p) {
+  if (p.konfirmasi !== 'RESET') throw galat_('VALIDASI', 'Ketik RESET untuk menghapus data pesanan.', { konfirmasi: 'Ketik RESET dengan huruf besar.' });
+  var ulangNomor = p.mulaiNomorUlang === true;
+  var h = kunci_(function () {
+    var n = resetRingkas_(), s = pengaturan_(), kini = sekarang_(), harap = p.harap || {};
+    if (!n.ada_data && !(ulangNomor && n.ada_nomor)) throw galat_('VALIDASI', 'Tidak ada data pesanan yang perlu dihapus.');
+    // jumlah yang dilihat admin di peringatan harus sama dengan yang akan dihapus
+    if (harap.pesanan !== n.pesanan || harap.pembayaran !== n.pembayaran) throw galat_('KONFLIK', 'Data pesanan berubah sejak peringatan ditampilkan. Tidak ada yang dihapus. Tekan reset lagi untuk melihat jumlah terbaru.');
+    if (DB.cari('RiwayatDokumen', function (d) { return d.status === 'proses' && umurDetik_(d.dibuat_pada, kini) < 300; }).length) throw galat_('SEDANG_DIBUAT', 'Ada dokumen yang sedang dibuat. Tunggu beberapa menit lalu coba lagi.');
+    var cadangan = cadangkanData_(s);
+    var lindungi = [s.tpl_internal_id, s.tpl_penawaran_id, s.tpl_nota_id, s.logo_id, s.banner_id], berkas = [];
+    DB.semua('RiwayatDokumen').forEach(function (d) { [d.id_file, d.id_doc].forEach(function (id) { if (id && lindungi.indexOf(id) < 0 && berkas.indexOf(id) < 0) berkas.push(id); }); });
+    TAB_DATA_PESANAN.forEach(function (t) { DB.kosongkan(t); });
+    if (ulangNomor) penghitungNomor_().forEach(function (r) { DB.hapus('Sistem', r.kunci); });
+    log_('reset data pesanan', n.pesanan + ' pesanan dan ' + n.pembayaran + ' pembayaran dihapus; cadangan "' + cadangan + '"' + (ulangNomor ? '; nomor diulang dari 0001' : ''));
+    return { pesanan: n.pesanan, pembayaran: n.pembayaran, dokumen: n.dokumen, cadangan: cadangan, nomor_diulang: ulangNomor, berkas: berkas };
+  });
+  // di luar kunci: berkas dokumen dipindah ke Sampah Drive (masih bisa dipulihkan 30 hari)
+  var gagal = 0;
+  h.berkas.forEach(function (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { gagal++; } });
+  delete h.berkas; h.berkas_gagal = gagal;
+  return h;
 }
 
 /* ===== Pembayaran.gs ===== */
@@ -1747,13 +1884,26 @@ function tambahPembayaran_(r, b, kunciIdem) {
 function bayarCatat_(p) {
   return kunci_(function () {
     var r = ambilPesanan_(p.id), kunciIdem = String(p.kunci || '').slice(0, 60);
+    var daftar = pembayaranPesanan_(r.id), k = konteksBayar_(r, daftar), c = NuaLogika.cekBayar(p, k.ringkas, { batal: !!k.batal });
     if (kunciIdem) {
-      var lama = DB.cari('Pembayaran', function (b) { return b.id_pesanan === r.id && b.kunci_idem === kunciIdem; })[0];
-      if (lama) { var h = paketPesanan_(r); h.id_pembayaran = lama.id; h.ulang = true; return h; }
+      var lama = daftar.filter(function (b) { return b.kunci_idem === kunciIdem; })[0];
+      if (lama) {
+        // kunci yang sama = percobaan kirim yang sama. Isi yang sudah diubah TIDAK boleh menjadi pembayaran kedua.
+        if (!NuaLogika.bayarSama(lama, c.bayar)) throw galat_('SUDAH_TERCATAT', 'Pembayaran sebelumnya ' + NuaLogika.rupiah(lama.nominal) + ' tanggal ' + NuaLogika.formatTanggal(lama.tanggal) + ' ternyata sudah tersimpan (' + lama.nomor_nota + '). Isian yang baru saja dikirim TIDAK dicatat.', null, { id: lama.id, nomor_nota: lama.nomor_nota });
+        var h = paketPesanan_(r); h.id_pembayaran = lama.id; h.ulang = true; return h;
+      }
     }
-    var k = konteksBayar_(r), c = NuaLogika.cekBayar(p, k.ringkas, { batal: !!k.batal });
     if (!c.sah) throw galat_('VALIDASI', c.galat[Object.keys(c.galat)[0]], c.galat);
-    if (c.konfirmasi && !p.konfirmasiLebih) throw galat_('KONFIRMASI', c.konfirmasi, null, { lebih: true });
+    var tanya = [], info = {};
+    if (c.konfirmasi && !p.konfirmasiLebih) { tanya.push(c.konfirmasi); info.lebih = true; }
+    var serupa = NuaLogika.bayarSerupa(daftar, c.bayar);
+    // konfirmasiKembar tidak dikirim sama sekali = tampilan versi lama, yang hanya mengenal tombol "Tetap catat"
+    var setujuKembar = p.konfirmasiKembar === true || (p.konfirmasiKembar === undefined && p.konfirmasiLebih === true);
+    if (serupa && !setujuKembar) {
+      tanya.push('Sudah ada ' + (c.bayar.jenis === 'pengembalian' ? 'pengembalian ' : 'pembayaran ') + NuaLogika.rupiah(c.bayar.nominal) + ' tertanggal ' + NuaLogika.formatTanggal(c.bayar.tanggal) + ' pada pesanan ini (' + serupa.nomor_nota + '). Catat lagi hanya bila memang pembayaran yang berbeda.');
+      info.kembar = true;
+    }
+    if (tanya.length) throw galat_('KONFIRMASI', tanya.join(' '), null, info);
     var id = tambahPembayaran_(r, c.bayar, kunciIdem);
     segarkanStatusBayar_(r.id);
     DB.ubah('Pesanan', r.id, { diubah_pada: sekarang_() });
@@ -1818,7 +1968,7 @@ function siapkanDok_(p) {
     if (p.rev !== undefined && p.rev !== null) cekRev_(r, p.rev);
     v = versiKe_(r.id, r.versi_aktif); versi = v.nomor_versi;
     if (tipe === 'penawaran') {
-      var alasan = NuaLogika.syaratFinal(r.isi);
+      var alasan = NuaLogika.syaratFinal(r.isi, { sudahDisetujui: v.status === 'disetujui' && r.versi_disetujui === v.nomor_versi });
       if (alasan.length) throw galat_('VALIDASI', 'Penawaran belum bisa dibuat: ' + alasan.join(' '), null, { alasan: alasan });
     }
     sidik = sha_([tipe, versi, NuaLogika.sidikIsi(r.isi), tipe === 'internal' ? r.isi.catatan_internal : '', identitasSidik_(s, templatDok_(s, tipe))].join('#'));
@@ -2254,7 +2404,7 @@ function dataKeuangan_() {
     var b = batal[r.id] || null, disetujui = !!r.versi_disetujui && !b && r.status_pesanan !== 'Dibatalkan';
     var ringkas = NuaLogika.ringkasBayar(bayar[r.id] || [], r.versi_disetujui ? r.total_tagihan : null, b);
     return {
-      r: r, batal: b, pembayaran: bayar[r.id] || [], ringkas: ringkas,
+      r: r, e: berlaku_(r), batal: b, pembayaran: bayar[r.id] || [], ringkas: ringkas,
       tagihan: disetujui ? (r.total_tagihan || 0) : null,
       hpp: disetujui ? (r.hpp_disetujui || 0) : null,
       untung: disetujui ? (r.total_tagihan || 0) - (r.hpp_disetujui || 0) : null,
@@ -2289,14 +2439,14 @@ function dasborData_() {
     o.bersih_masuk += x.ringkas.bersih;
     var bln = String(r.dibuat_pada).slice(0, 7); if (perBulan[bln]) perBulan[bln].pesanan++;
     x.pembayaran.forEach(function (b) { var k = String(b.tanggal).slice(0, 7); if (perBulan[k]) perBulan[k].bersih += b.jenis === 'pengembalian' ? -b.nominal : b.nominal; });
-    function perlu(jenis, teks) { perhatian.push({ id: r.id, jenis: jenis, teks: teks, nama: r.nama_pelanggan, nomor: r.nomor_pesanan }); }
+    function perlu(jenis, teks) { perhatian.push({ id: r.id, jenis: jenis, teks: teks, nama: x.e.nama_pelanggan, nomor: r.nomor_pesanan }); }
     if (x.batal && x.ringkas.refund_tertunda > 0) perlu('refund', 'Pengembalian ' + NuaLogika.rupiah(x.ringkas.refund_tertunda) + ' belum dicatat');
     if (!x.batal && x.ringkas.lebih_bayar > 0) perlu('lebih', 'Kelebihan bayar ' + NuaLogika.rupiah(x.ringkas.lebih_bayar));
     if (!x.batal && r.versi_disetujui && r.versi_aktif !== r.versi_disetujui) perlu('revisi', 'Revisi V' + r.versi_aktif + ' belum disetujui');
   });
   var urutBaru = data.slice().sort(function (a, b) { return a.r.diubah_pada < b.r.diubah_pada ? 1 : -1; });
-  var berangkat = data.filter(function (x) { var s = x.r.status_pesanan; return x.r.tanggal_berangkat >= hariIni && (s === 'Disetujui' || s === 'Berjalan'); })
-    .sort(function (a, b) { return a.r.tanggal_berangkat < b.r.tanggal_berangkat ? -1 : 1; });
+  var berangkat = data.filter(function (x) { var s = x.r.status_pesanan; return x.e.tanggal_berangkat >= hariIni && (s === 'Disetujui' || s === 'Berjalan'); })
+    .sort(function (a, b) { return a.e.tanggal_berangkat < b.e.tanggal_berangkat ? -1 : 1; });
   o.status = status; o.status_bayar = bayarStatus; o.bulanan = bulan.map(function (b) { return perBulan[b]; });
   o.terbaru = urutBaru.slice(0, 5).map(function (x) { return ringkasPesanan_(x.r); });
   o.berangkat = berangkat.slice(0, 4).map(function (x) { return ringkasPesanan_(x.r); });
@@ -2316,16 +2466,16 @@ function laporanData_(p) {
     if (p.status && r.status_pesanan !== p.status) return false;
     if (p.bayar && x.ringkas.status !== p.bayar) return false;
     if (p.layanan && r.jenis_layanan !== p.layanan) return false;
-    return !q || (r.nama_pelanggan + ' ' + r.nomor_pesanan).toLowerCase().indexOf(q) >= 0;
+    return !q || (x.e.nama_pelanggan + ' ' + r.nama_pelanggan + ' ' + r.nomor_pesanan).toLowerCase().indexOf(q) >= 0;
   }
   function dalam(t) { t = String(t || '').slice(0, 10); if (dari && (!t || t < dari)) return false; if (sampai && (!t || t > sampai)) return false; return true; }
   var saring = semua.filter(cocokIdentitas);
-  var pilih = saring.filter(function (x) { return dalam(x.r[basis]); });
+  var pilih = saring.filter(function (x) { return dalam(x.e[basis]); });
   var rows = pilih.map(function (x) {
-    var r = x.r;
+    var r = x.r, e = x.e;
     return {
-      id: r.id, nomor_pesanan: r.nomor_pesanan, dibuat: String(r.dibuat_pada).slice(0, 10), berangkat: r.tanggal_berangkat, nama: r.nama_pelanggan, layanan: r.jenis_layanan,
-      peserta: r.jumlah_peserta, status_pesanan: r.status_pesanan, status_pembayaran: x.ringkas.status,
+      id: r.id, nomor_pesanan: r.nomor_pesanan, dibuat: String(r.dibuat_pada).slice(0, 10), berangkat: e.tanggal_berangkat, nama: e.nama_pelanggan, layanan: r.jenis_layanan,
+      peserta: e.jumlah_peserta, status_pesanan: r.status_pesanan, status_pembayaran: x.ringkas.status,
       penawaran: r.total_disepakati !== null ? r.total_disepakati : r.total_usulan,
       tagihan: x.tagihan, hpp: x.hpp, untung: x.untung, pendapatan_batal: x.batal ? x.dipotong : null,
       diterima: x.ringkas.diterima, dikembalikan: x.ringkas.dikembalikan, bersih: x.ringkas.bersih, sisa: x.tagihan === null ? null : x.ringkas.sisa
@@ -2342,7 +2492,7 @@ function laporanData_(p) {
     x.pembayaran.forEach(function (b) {
       if (!dalam(b.tanggal)) return;
       if (b.jenis === 'pengembalian') kas.dikembalikan += b.nominal; else kas.diterima += b.nominal;
-      daftarKas.push({ tanggal: b.tanggal, nomor: b.nomor_nota, jenis: b.jenis, metode: b.metode, nominal: b.nominal, nama: x.r.nama_pelanggan, nomor_pesanan: x.r.nomor_pesanan, id: x.r.id });
+      daftarKas.push({ tanggal: b.tanggal, nomor: b.nomor_nota, jenis: b.jenis, metode: b.metode, nominal: b.nominal, nama: x.e.nama_pelanggan, nomor_pesanan: x.r.nomor_pesanan, id: x.r.id });
     });
   });
   daftarKas.sort(function (a, b) { return a.tanggal < b.tanggal ? 1 : a.tanggal > b.tanggal ? -1 : a.nomor < b.nomor ? 1 : -1; });

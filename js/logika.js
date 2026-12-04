@@ -402,6 +402,7 @@ var NuaLogika = (function () {
         warn('KAPASITAS', 'awas', 'Kapasitas kendaraan ' + kursi + ' kursi kurang dari ' + peserta + ' peserta. Saran: tambah ' + tambah + ' unit "' + k0.nama + '" (menjadi ' + (k0.pengali + tambah) + ' unit).', { jenis: 'komponen', id: k0.id, saran: k0.pengali + tambah });
       }
     }
+    periksaJadwal(isi).forEach(function (x) { if (x.tanggal_salah) warn('JADWAL_TANGGAL', 'awas', teksBarisJadwal(x), { jenis: 'jadwal', i: x.i }); });
     if (tour && malam > malamHotel) warn('MALAM_KOSONG', 'info', (malam - malamHotel) + ' malam tanpa hotel (misalnya bermalam di kapal atau pesawat).');
 
     var baris = hotel.concat(komponen).concat(utama ? [utama] : []);
@@ -436,8 +437,40 @@ var NuaLogika = (function () {
     };
   }
 
-  /** Syarat sebelum penawaran resmi / persetujuan. Mengembalikan daftar alasan (kosong = boleh). */
-  function syaratFinal(isi) {
+  /**
+   * Baris jadwal tour yang belum layak untuk penawaran resmi: tiap baris wajib punya jam dan kota (zona selalu terisi),
+   * dan tanggal khusus harus berada dalam perjalanan serta paling jauh selisih 1 hari dari "Hari ke-"
+   * (kegiatan lewat tengah malam). Draf tetap boleh belum lengkap.
+   */
+  function periksaJadwal(isi) {
+    if ((isi.jenis_layanan || 'tour') !== 'tour') return [];
+    var berangkat = tanggalSah(isi.tanggal_berangkat) ? isi.tanggal_berangkat : '', hari = num(isi.hari);
+    var pulang = berangkat && hari > 0 ? tambahHari(berangkat, hari - 1) : '';
+    var hasil = [];
+    (isi.jadwal || []).forEach(function (j, i) {
+      var kurang = [], salah = '', ke = num(j.hari_ke);
+      if (!jamSah(j.jam)) kurang.push('jam');
+      if (!teks(j.kota, 80)) kurang.push('kota');
+      if (berangkat && tanggalSah(j.tanggal)) {
+        var semestinya = ke >= 1 ? tambahHari(berangkat, ke - 1) : '';
+        if (j.tanggal < berangkat || (pulang && j.tanggal > pulang)) salah = 'tanggal ' + formatTanggal(j.tanggal) + ' di luar perjalanan (' + formatTanggal(berangkat) + (pulang && pulang !== berangkat ? ' s.d. ' + formatTanggal(pulang) : '') + ')';
+        else if (semestinya && (j.tanggal < tambahHari(semestinya, -1) || j.tanggal > tambahHari(semestinya, 1))) salah = 'tanggal ' + formatTanggal(j.tanggal) + ' tidak cocok dengan Hari ke-' + ke + ' (' + formatTanggal(semestinya) + ')';
+      }
+      if (!kurang.length && !salah) return;
+      var pesan = [];
+      if (kurang.length) pesan.push(kurang.join(' dan ') + ' belum diisi');
+      if (salah) pesan.push(salah);
+      hasil.push({ i: i, hari_ke: ke, kegiatan: teks(j.kegiatan, 40), tanggal_salah: !!salah, pesan: pesan.join('; ') });
+    });
+    return hasil;
+  }
+  function teksBarisJadwal(x) { return 'Jadwal baris ' + (x.i + 1) + (x.kegiatan ? ' “' + x.kegiatan + '”' : '') + ': ' + x.pesan + '.'; }
+
+  /**
+   * Syarat sebelum penawaran resmi / persetujuan. Mengembalikan daftar alasan (kosong = boleh).
+   * opsi.sudahDisetujui: versi yang sudah disetujui sebelum aturan jadwal ada tetap bisa dibuatkan dokumennya.
+   */
+  function syaratFinal(isi, opsi) {
     var n = normalisasiIsi(isi), a = [];
     Object.keys(n.galat).forEach(function (k) { a.push(n.galat[k]); });
     if (a.length) return a;
@@ -446,6 +479,11 @@ var NuaLogika = (function () {
     if (k.harga_sepakat === null) a.push('Harga sepakat per ' + (k.jenis === 'tour' ? 'orang' : 'pesanan') + ' belum diisi (tab Harga).');
     if (k.sepakat_perlu_konfirmasi) a.push('Jumlah peserta berubah: konfirmasi ulang harga sepakat (tab Harga).');
     if (k.total_kotor <= 0) a.push('Belum ada komponen biaya dengan harga jual.');
+    if (!(opsi && opsi.sudahDisetujui)) {
+      var j = periksaJadwal(n.isi);
+      j.slice(0, 5).forEach(function (x) { a.push(teksBarisJadwal(x)); });
+      if (j.length > 5) a.push('Ada ' + (j.length - 5) + ' baris jadwal lain yang juga perlu diperbaiki (lihat tab Jadwal).');
+    }
     return a;
   }
 
@@ -520,6 +558,18 @@ var NuaLogika = (function () {
       else if (!galat.nominal && p.nominal > ringkas.sisa) konfirmasi = 'Nominal ' + rupiah(p.nominal) + ' melebihi sisa tagihan ' + rupiah(ringkas.sisa) + '. Kelebihan ' + rupiah(p.nominal - ringkas.sisa) + ' akan tercatat sebagai kelebihan bayar.';
     }
     return { bayar: p, galat: galat, sah: !Object.keys(galat).length, konfirmasi: konfirmasi };
+  }
+
+  /** Apakah dua catatan pembayaran berisi sama persis? Kunci kirim yang dipakai ulang hanya sah untuk isi yang sama. */
+  function bayarSama(a, b) {
+    return a.jenis === b.jenis && bulat(a.nominal) === bulat(b.nominal) && teks(a.tanggal, 10) === teks(b.tanggal, 10) &&
+      a.metode === b.metode && teks(a.catatan, 300) === teks(b.catatan, 300);
+  }
+
+  /** Pembayaran yang sudah ada dengan arah (masuk/keluar), nominal, dan tanggal yang sama — perlu ditanyakan dulu. */
+  function bayarSerupa(daftar, b) {
+    var balik = b.jenis === 'pengembalian';
+    return (daftar || []).filter(function (x) { return (x.jenis === 'pengembalian') === balik && bulat(x.nominal) === b.nominal && teks(x.tanggal, 10) === b.tanggal; })[0] || null;
   }
 
   /** Pembatalan: dikembalikan + dipotong = diterima. */
@@ -710,8 +760,8 @@ var NuaLogika = (function () {
   L.tanggalSah = tanggalSah; L.tambahHari = tambahHari; L.formatTanggal = formatTanggal; L.formatTanggalHari = formatTanggalHari; L.jamSah = jamSah;
   L.formatAngka = formatAngka; L.rupiah = rupiah; L.persen = persen; L.terbilang = terbilang; L.hargaUsulanPerOrang = hargaUsulanPerOrang;
   L.normalisasiWA = normalisasiWA; L.tautanWA = tautanWA; L.isiTemplat = isiTemplat; L.zonaKota = zonaKota;
-  L.normalisasiIsi = normalisasiIsi; L.hitung = hitung; L.syaratFinal = syaratFinal; L.sidikIsi = sidikIsi; L.putuskanVersi = putuskanVersi;
-  L.ringkasBayar = ringkasBayar; L.cekBayar = cekBayar; L.cekBatal = cekBatal; L.pilihanStatus = pilihanStatus; L.bisaBatal = bisaBatal;
+  L.normalisasiIsi = normalisasiIsi; L.hitung = hitung; L.syaratFinal = syaratFinal; L.periksaJadwal = periksaJadwal; L.sidikIsi = sidikIsi; L.putuskanVersi = putuskanVersi;
+  L.ringkasBayar = ringkasBayar; L.cekBayar = cekBayar; L.bayarSama = bayarSama; L.bayarSerupa = bayarSerupa; L.cekBatal = cekBatal; L.pilihanStatus = pilihanStatus; L.bisaBatal = bisaBatal;
   L.dataPelanggan = dataPelanggan; L.blokPenawaran = blokPenawaran; L.blokInternal = blokInternal; L.blokNota = blokNota; L.judulDokumen = judulDokumen;
   return L;
 })();

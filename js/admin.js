@@ -108,8 +108,55 @@
       '<span class="bp-atas"><strong class="bp-nama">' + E(r.nama_pelanggan) + '</strong><span class="bp-nilai">' + N.rp(r.nilai) + '<small>' + E(r.nilai_label) + '</small></span></span>' +
       '<span class="bp-tengah">' + E(r.nomor_pesanan) + ' · ' + E(window.NuaLogika.LAYANAN[r.jenis_layanan]) + (r.jenis_layanan === 'tour' ? ' · ' + E(r.jumlah_peserta) + ' orang' : '') + (r.tanggal_berangkat ? ' · ' + E(N.tglPendek(r.tanggal_berangkat)) : '') + '</span>' +
       (r.rute ? '<span class="bp-rute klem b1">' + E(r.rute) + '</span>' : '') +
+      (r.revisi ? '<span class="bp-rute">Usulan revisi: ' + E([r.revisi.nama_pelanggan, r.revisi.tanggal_berangkat === undefined ? null : r.revisi.tanggal_berangkat ? 'berangkat ' + N.tglPendek(r.revisi.tanggal_berangkat) : 'tanggal dikosongkan', r.revisi.jumlah_peserta ? r.revisi.jumlah_peserta + ' orang' : null].filter(Boolean).join(' · ')) + '</span>' : '') +
       '<span class="bp-status">' + N.lencana(r.status_pesanan) + N.lencana(r.status_pembayaran) + (r.versi_disetujui && r.versi_aktif !== r.versi_disetujui ? N.lencana('diajukan', 'Revisi V' + r.versi_aktif) : '') + (r.sisa ? '<span class="redup">Sisa ' + N.rp(r.sisa) + '</span>' : '') + '</span></a>' + (aksiTambah || '') + '</article>';
   };
+
+  /* ---------- reset data pesanan ---------- */
+  admin.zonaReset = function () { return '<div class="zona-bahaya"><button type="button" class="btn garis hapus" data-act="reset-pesanan">' + I('sampah') + '<span>Reset data pesanan</span></button><p class="bantu">Menghapus seluruh pesanan (mis. percobaan) agar dashboard kembali nol. Pengaturan, foto, dan paket tidak disentuh.</p></div>'; };
+  function pemberitahuan(judul, html) { ui.lapisan({ judul: judul, kelas: 'sempit', tahanLatar: true, html: html, kaki: '<button type="button" class="btn emas" data-tutup>Mengerti</button>' }); }
+  N.aksi['reset-pesanan'] = function (el) {
+    var pulih = ui.sibuk(el, 'Memeriksa…');
+    N.api.baca('pesanan.ringkasReset', {}).then(function (n) { pulih(); if (el.isConnected) dialogReset(n); }, function (e) { pulih(); ui.galat(e); });
+  };
+  function dialogReset(n) {
+    if (!n.ada_data && !n.ada_nomor) { pemberitahuan('Tidak ada data pesanan', '<p>Belum ada pesanan yang tersimpan. Dashboard sudah nol.</p>'); return; }
+    function li(teks) { return '<li class="bahaya">' + I('awas') + '<span>' + E(teks) + '</span></li>'; }
+    var l = ui.lapisan({
+      judul: 'Reset data pesanan?', kelas: 'sempit', tahanLatar: true,
+      html: (n.ada_data ? '' : '<div class="periksa">' + I('info') + '<span>Belum ada pesanan, dashboard sudah nol. Centang pilihan nomor di bawah bila hanya ingin mengulang nomor dari 0001.</span></div>') +
+        '<p><strong>Peringatan:</strong> data berikut dihapus dari aplikasi dan tidak bisa dikembalikan dari aplikasi.</p><ul class="daftar-awas">' +
+        li(n.pesanan + ' pesanan' + (n.pesanan_tersembunyi ? ' (termasuk ' + n.pesanan_tersembunyi + ' yang sudah dihapus dari daftar)' : '') + ', beserta semua versi, hotel, komponen, dan jadwalnya') +
+        li(n.pembayaran + ' pembayaran dan ' + n.pembatalan + ' pembatalan') + li(n.dokumen + ' dokumen PDF dipindahkan ke Sampah Google Drive; QR nota lama tidak bisa diverifikasi lagi') + '</ul>' +
+        '<p>Dashboard, daftar pesanan, dokumen, dan laporan kembali nol.</p>' +
+        '<p><strong>Tidak diubah:</strong> pengaturan usaha, logo, foto, dokumentasi, paket tour, armada, tarif rental, antar-jemput, template paket, sandi, dan log aktivitas.</p>' +
+        '<p class="bantu">Sebelum menghapus, salinan spreadsheet disimpan di folder “Perhitungan Internal (Admin)” di Google Drive.</p>' +
+        '<form novalidate>' + ui.f.cek({ nama: 'mulaiNomorUlang', label: 'Mulai lagi nomor pesanan, penawaran, dan nota dari 0001', nilai: false, bantu: 'Centang hanya bila nomor lama belum pernah diberikan ke pelanggan.' }) +
+        ui.f.teks({ nama: 'konfirmasi', label: 'Ketik RESET untuk melanjutkan', nilai: '', maks: 5, auto: 'off' }) + '<button type="submit" hidden></button></form>',
+      kaki: '<button type="button" class="btn garis" data-tutup>Batal</button><button type="button" class="btn bahaya" data-ya disabled>Hapus data pesanan</button>'
+    });
+    var form = l.isi.querySelector('form'), tombol = l.el.querySelector('[data-ya]'), jalan = false;
+    function siap() { var v = ui.baca(form); return v.konfirmasi.trim().toUpperCase() === 'RESET' && (n.ada_data || !!v.mulaiNomorUlang); }
+    function segarkan() { if (!jalan) tombol.disabled = !siap(); }
+    form.addEventListener('input', segarkan); form.addEventListener('change', segarkan);
+    function kirim(ev) {
+      if (ev) ev.preventDefault();
+      if (jalan || !siap()) return;
+      var v = ui.baca(form), pulih = ui.sibuk(tombol, 'Mencadangkan & menghapus…'); jalan = true;
+      N.api.tulis('pesanan.resetSemua', { konfirmasi: 'RESET', mulaiNomorUlang: !!v.mulaiNomorUlang, harap: { pesanan: n.pesanan, pembayaran: n.pembayaran } }, { batas: 180000 }).then(function (h) {
+        N.lokal.hapus('nua.bayarTunda');
+        l.tutup(); N.aksi['muat-ulang']();
+        pemberitahuan('Data pesanan sudah direset', '<p>' + E(h.pesanan + ' pesanan dan ' + h.pembayaran + ' pembayaran dihapus. Dashboard kembali nol.') + '</p><p>Cadangan: <strong>' + E(h.cadangan) + '</strong> di folder “Perhitungan Internal (Admin)”.</p>' + (h.berkas_gagal ? '<p class="bantu">' + E(h.berkas_gagal + ' berkas dokumen tidak bisa dipindahkan ke Sampah; hapus manual di Google Drive bila perlu.') + '</p>' : ''));
+      }, function (e) {
+        pulih(); jalan = false;
+        if (e.code === 'JARINGAN') { l.tutup(); N.aksi['muat-ulang'](); pemberitahuan('Hasil belum pasti', '<p>Balasan server tidak diterima. Periksa dashboard setelah koneksi pulih. Bila data masih ada, tekan reset sekali lagi.</p>'); return; }
+        if (e.code === 'KONFLIK') l.tutup();
+        ui.galat(e);
+      });
+    }
+    tombol.addEventListener('click', kirim);
+    form.addEventListener('submit', kirim);
+  }
 
   /* ---------- dasbor ---------- */
   hal[''] = function (ctx) {
@@ -130,7 +177,7 @@
         '<div class="dua-kolom"><section class="kartu pad"><h2 class="judul-bagian">Pesanan baru per bulan</h2>' + N.grafik.batang({ label: bulan, seri: [{ nama: 'Pesanan', warna: 'navy', nilai: d.bulanan.map(function (b) { return b.pesanan; }) }], format: N.angka }) + '</section>' +
         '<section class="kartu pad"><h2 class="judul-bagian">Pembayaran bersih per bulan</h2>' + N.grafik.batang({ label: bulan, seri: [{ nama: 'Bersih masuk', warna: 'emas', nilai: d.bulanan.map(function (b) { return b.bersih; }) }], format: N.rpRingkas }) + '</section></div>' +
         (d.berangkat.length ? '<section><h2 class="judul-bagian">Segera berangkat</h2><div class="tumpuk">' + d.berangkat.map(function (r) { return admin.barisPesanan(r); }).join('') + '</div></section>' : '') +
-        '<section><div class="judul-baris"><h2 class="judul-bagian">Pesanan terbaru</h2><a class="tautan" href="#/admin/pesanan">Semua pesanan</a></div>' + (d.terbaru.length ? '<div class="tumpuk">' + d.terbaru.map(function (r) { return admin.barisPesanan(r); }).join('') + '</div>' : ui.kosong('daftar', 'Belum ada pesanan', 'Mulai dari template paket standar atau buat dari kosong.', '<a class="btn emas" href="#/admin/pesanan/baru">Buat pesanan</a>')) + '</section>';
+        '<section><div class="judul-baris"><h2 class="judul-bagian">Pesanan terbaru</h2><a class="tautan" href="#/admin/pesanan">Semua pesanan</a></div>' + (d.terbaru.length ? '<div class="tumpuk">' + d.terbaru.map(function (r) { return admin.barisPesanan(r); }).join('') + '</div>' : ui.kosong('daftar', 'Belum ada pesanan', 'Mulai dari template paket standar atau buat dari kosong.', '<a class="btn emas" href="#/admin/pesanan/baru">Buat pesanan</a>')) + '</section>' + admin.zonaReset();
       if (pertama) { pertama = false; Array.prototype.forEach.call(akar.querySelectorAll('[data-hitung]'), function (el) { N.anim.hitung(el, Number(el.getAttribute('data-hitung')), el.getAttribute('data-uang') ? N.rp : N.angka); }); }
     });
   };
